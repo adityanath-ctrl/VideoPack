@@ -139,30 +139,58 @@ def create_thumbnail(input_file, out_dir):
 def build_ffmpeg_command(ctx, input_file, out_dir):
     out_dir_posix = Path(out_dir).as_posix()
 
+    if ctx.encoder == NVIDIA_ENCODER:
+        filter_complex = "[0:v]split=2[v0][v1];[v1]scale_cuda=854:480[v1out]"
+        hwaccel = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+        preset = ["-preset", "p4"]
+
+    elif ctx.encoder == INTEL_ENCODER:
+        filter_complex = "[0:v]split=2[v0][v1];[v1]scale_qsv=854:480[v1out]"
+        hwaccel = ["-hwaccel", "qsv"]
+        preset = ["-preset", "veryfast"]
+
+    else:
+        filter_complex = "[0:v]split=2[v0][v1];[v1]scale=854:480[v1out]"
+        hwaccel = []
+        preset = ["-preset", "veryfast"]
+
     return [
         FFMPEG_BIN,
         "-y",
+        *hwaccel,
         "-i", input_file,
 
-        "-filter_complex",
-        "[0:v]split=2[v0][v1];[v1]scale=854:480[v1out]",
+        "-filter_complex", filter_complex,
 
-        "-map", "[v0]", "-map", "0:a?",
-        "-map", "[v1out]", "-map", "0:a?",
+        "-map", "[v0]",
+        "-map", "0:a?",
+        "-map", "[v1out]",
+        "-map", "0:a?",
 
-        "-c:v:0", ctx.encoder, "-b:v:0", "4000k",
-        "-c:v:1", ctx.encoder, "-b:v:1", "1000k",
+        "-c:v", ctx.encoder,
+        "-b:v:0", "4000k",
+        "-b:v:1", "1000k",
 
-        "-c:a", "aac", "-b:a", "128k",
+        *preset,
+
+        "-g", "120",
+        "-keyint_min", "120",
+        "-sc_threshold", "0",
+
+        "-c:a", "aac",
+        "-b:a", "128k",
 
         "-f", "hls",
+
+        # ✅ FIXED VAR STREAM MAP
         "-var_stream_map", "v:0,a:0 v:1,a:1",
 
         "-master_pl_name", "master.m3u8",
-        "-hls_time", "10",
+        "-hls_time", "6",
         "-hls_list_size", "0",
+        "-hls_flags", "independent_segments",
+        "-hls_playlist_type", "vod",
 
-        # CRITICAL: forward slashes
         "-hls_segment_filename",
         f"{out_dir_posix}/v%v/segment_%03d.ts",
 
